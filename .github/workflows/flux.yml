@@ -1,0 +1,51 @@
+# flux.yml - met à jour bastille.csv avec l'adresse de la dernière photo de la webcam de la Bastille.
+#
+# POUR : Aerial Views (économiseur d'écran de la Shield), source « Custom feeds » :
+#   https://pierreericbailly.github.io/bastille.csv  (une ligne : adresse de la photo, description).
+#   Aerial Views ne sait pas calculer l'adresse Skaping, qui change toutes les 10 min : ce fichier le fait pour lui.
+# QUAND : minutes 8, 18, 28... (photo publiée 5 à 7 min après l'heure de son nom, mesuré le 19/12/2026),
+#   et à la main (onglet Actions, « Run workflow »). GitHub peut retarder une exécution planifiée de quelques minutes.
+# EFFET : commit seulement si l'adresse a changé. Aucune photo copiée : la Shield la charge chez Skaping.
+# LIMITES : si la webcam n'a rien publié depuis 1 h, le fichier garde l'ancienne adresse.
+# VÉRIFIÉ : le 21/12/2026 (exécution manuelle).
+
+name: Flux webcam Bastille
+on:
+  schedule:
+    - cron: '8,18,28,38,48,58 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flux
+  cancel-in-progress: false
+
+jobs:
+  maj:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chercher la dernière photo
+        run: |
+          base=https://skaping.s3.gra.io.cloud.ovh.net/GrenobleBastille
+          url=""
+          for i in 0 1 2 3 4 5; do
+            s=$(TZ=Europe/Paris date -d "-$((i*10)) min" +%Y/%m/%d/%H-%M)
+            s="${s%?}0"                      # 22-57 -> 22-50 : créneau de 10 min
+            # Pas encore publiée : le serveur répond 403.
+            if curl -sfI -m 20 "$base/$s.jpg" > /dev/null; then url="$base/$s.jpg"; break; fi
+          done
+          if [ -z "$url" ]; then echo "::warning::aucune photo depuis 1 h, fichier inchangé"; exit 0; fi
+          heure=$(echo "$s" | sed -E 's#.*/([0-9]{2})-([0-9]{2})$#\1:\2#')
+          printf 'url,description\n"%s","Grenoble depuis la Bastille, %s"\n' "$url" "$heure" > bastille.csv
+          cat bastille.csv
+      - name: Enregistrer si changé
+        run: |
+          if git diff --quiet -- bastille.csv; then echo "inchangé"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Photo $(sed -n 2p bastille.csv | sed -E 's/.*, ([0-9:]+)"$/\1/')" -- bastille.csv
+          git push
