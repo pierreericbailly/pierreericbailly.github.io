@@ -1,0 +1,111 @@
+<!doctype html>
+<!--
+  Webcam Skaping en plein écran, pour un économiseur d'écran « page web » (Shield TV, Android TV)
+  ou un navigateur. Aucune dépendance, aucun serveur : la page calcule elle-même l'adresse de la
+  dernière photo et la charge directement chez Skaping (les photos ne sont pas recopiées ailleurs).
+
+  ADRESSE : index.html                                   Bastille, pleine résolution
+            index.html?cam=grenoble/mairie               autre webcam Skaping (dossier du stockage)
+            index.html?taille=large                      photo plus légère (2992 px au lieu de 8976)
+            index.html?quand=2026-12-19T17:34            essai : heure de Paris imposée (photo 17-30)
+  ENTRÉE   : https://skaping.s3.gra.io.cloud.ovh.net/<cam>/AAAA/MM/JJ/[large/]HH-MM.jpg, heure de Paris.
+  AFFICHAGE : panorama entier sur toute la largeur, centré, bandes noires (choix de l'utilisateur, 20/12/2026).
+  LIMITES  : Skaping « Tous droits réservés » : usage privé.
+  VÉRIFIÉE : le 20/12/2026 dans Chromium (navigateur de l'app Claude) ; pas encore sur la Shield.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Webcam Bastille</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  img {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain;            /* image entière : la largeur de l'écran, bandes noires dessus et dessous */
+    opacity: 0; transition: opacity 2s ease;
+  }
+  img.visible { opacity: 1; }
+</style>
+</head>
+<body>
+<img id="a" alt=""><img id="b" alt="">
+<script>
+'use strict';
+const p = new URLSearchParams(location.search);
+const CAM = p.get('cam') || 'GrenobleBastille';
+const TAILLE = p.get('taille') === 'large' ? 'large/' : '';
+const BASE = 'https://skaping.s3.gra.io.cloud.ovh.net/' + CAM + '/';
+const ESSAI = p.get('quand');                 // heure de Paris imposée, pour les essais
+const PAS = 10;                               // une photo toutes les 10 min
+const RECUL = 6;                              // au plus 1 h en arrière (webcam en panne : on garde l'ancienne)
+
+let affichee = '';
+let devant = document.getElementById('a');
+let derriere = document.getElementById('b');
+
+// Heure de Paris sous forme de champs, quel que soit le fuseau de l'appareil.
+// En-CA + hourCycle h23 : chiffres fixes et 00 à minuit (« 24 » sur certains moteurs avec hour12:false).
+function champsParis(date) {
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const o = {};
+  for (const x of f.formatToParts(date)) o[x.type] = x.value;
+  return o;
+}
+
+// Liste des adresses à essayer, de la plus récente à la plus ancienne.
+function adresses() {
+  let t;
+  if (ESSAI) {
+    // Heure de Paris donnée telle quelle : on travaille en UTC pour ne pas la décaler.
+    t = new Date(ESSAI + ':00Z');
+  } else {
+    const c = champsParis(new Date());
+    t = new Date(Date.UTC(+c.year, +c.month - 1, +c.day, +c.hour, +c.minute));
+  }
+  t.setUTCMinutes(Math.floor(t.getUTCMinutes() / PAS) * PAS, 0, 0);
+  const liste = [];
+  for (let i = 0; i < RECUL; i++) {
+    const d = new Date(t.getTime() - i * PAS * 60000);
+    const z = n => String(n).padStart(2, '0');
+    liste.push(BASE + d.getUTCFullYear() + '/' + z(d.getUTCMonth() + 1) + '/' + z(d.getUTCDate()) + '/' +
+      TAILLE + z(d.getUTCHours()) + '-' + z(d.getUTCMinutes()) + '.jpg');
+  }
+  return liste;
+}
+
+// Charge une image hors écran ; résout true si elle existe (une photo pas encore publiée répond 403).
+function charger(img, url) {
+  return new Promise(ok => {
+    img.onload = () => ok(true);
+    img.onerror = () => ok(false);
+    img.src = url;
+  });
+}
+
+async function miseAJour() {
+  for (const url of adresses()) {
+    if (url === affichee) return;             // rien de plus récent que ce qui est affiché
+    if (await charger(derriere, url)) {
+      derriere.classList.add('visible');      // fondu de 2 s, l'ancienne reste dessous pendant ce temps
+      devant.classList.remove('visible');
+      [devant, derriere] = [derriere, devant];
+      affichee = url;
+      document.title = 'Webcam ' + url.slice(BASE.length);
+      return;
+    }
+  }
+  // Aucune photo depuis 1 h : on garde celle qui est affichée et on réessaie au prochain tour.
+}
+
+miseAJour();
+if (!ESSAI) {
+  // Toutes les 2 min : une photo paraît 5 à 7 min après l'heure de son nom (mesuré le 19/12/2026 sur 144 photos).
+  setInterval(miseAJour, 2 * 60000);
+  // Rechargement complet toutes les 6 h : un WebView ouvert des jours entiers garde de la mémoire.
+  setTimeout(() => location.reload(), 6 * 3600000);
+}
+</script>
+</body>
+</html>
